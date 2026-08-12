@@ -49,8 +49,19 @@ ROLE_DURATION = Qt.UserRole + 4
 ROLE_PRESET = Qt.UserRole + 5
 ROLE_MISSING = Qt.UserRole + 6
 
-ROW_H = 50
-ROW_H_PLAYING = 68
+ROW_H = 56
+ROW_H_PLAYING = 76
+
+# Latin first, then a clean Thai UI face so tone marks / vowels render crisply.
+_TEXT_FAMILIES = ["Segoe UI", "Leelawadee UI", "Noto Sans Thai"]
+
+
+def _font(size: int, weight) -> QFont:
+    f = QFont()
+    f.setFamilies(_TEXT_FAMILIES)
+    f.setPointSize(size)
+    f.setWeight(weight)
+    return f
 
 
 def _fmt_time(seconds: float) -> str:
@@ -107,78 +118,93 @@ class CueDelegate(QStyledItemDelegate):
         painter.setBrush(grad)
         painter.drawRoundedRect(card, 8, 8)
 
-        inner = card.adjusted(10, 7, -10, -7)
-        row = index.row()
+        inner = card.adjusted(12, 6, -12, -6)
 
-        # Index number (leading, muted).
-        num_font = QFont(painter.font())
-        num_font.setPointSize(theme.FS_SECONDARY)
-        painter.setFont(num_font)
+        # Leading index number.
+        painter.setFont(_font(theme.FS_SECONDARY, QFont.Normal))
         painter.setPen(muted)
-        num_w = 22
+        num_w = 24
         painter.drawText(QRectF(inner.left(), inner.top(), num_w, inner.height()),
-                         Qt.AlignLeft | Qt.AlignVCenter, f"{row + 1}")
+                         Qt.AlignLeft | Qt.AlignVCenter, f"{index.row() + 1}")
 
-        text_left = inner.left() + num_w + 4
-        time_w = 46
-        text_w = inner.width() - num_w - 4 - time_w - 6
-
-        # Display name (primary).
-        name = index.data(Qt.DisplayRole) or ""
-        name_font = QFont(painter.font())
-        name_font.setPointSize(theme.FS_QUEUE - 1)
-        name_font.setWeight(QFont.Medium)
-        painter.setFont(name_font)
-        painter.setPen(text_color)
-        fm = QFontMetrics(name_font)
-        name = fm.elidedText(str(name), Qt.ElideMiddle, int(text_w))
-        painter.drawText(QRectF(text_left, inner.top(), text_w, 22),
-                         Qt.AlignLeft | Qt.AlignVCenter, name)
-
-        # Secondary line: real filename + preset.
-        sub_font = QFont(painter.font())
-        sub_font.setPointSize(theme.FS_SECONDARY)
-        sub_font.setWeight(QFont.Normal)
-        painter.setFont(sub_font)
-        painter.setPen(muted)
-        filename = index.data(ROLE_FILENAME) or ""
-        preset = index.data(ROLE_PRESET)
-        sub = str(filename)
-        if preset:
-            sub += f"  ·  {preset}"
-        if missing:
-            sub = "⚠  ไฟล์หาย  ·  " + str(filename)
-        sub = QFontMetrics(sub_font).elidedText(sub, Qt.ElideMiddle, int(text_w))
-        painter.drawText(QRectF(text_left, inner.top() + 22, text_w, 18),
-                         Qt.AlignLeft | Qt.AlignVCenter, sub)
-
-        # Trailing time / badge.
-        painter.setFont(sub_font)
+        # Trailing column (remaining / length / badge).
         if state == "playing":
-            remaining = float(index.data(ROLE_REMAINING) or 0.0)
-            painter.setPen(QColor(theme.ACCENT))
+            trail_w = 52
+        elif state == "standby":
+            trail_w = 78
+        else:
+            trail_w = 46 if float(index.data(ROLE_DURATION) or 0.0) > 0 else 0
+        text_left = inner.left() + num_w + 6
+        text_w = inner.width() - num_w - 6 - (trail_w + 10 if trail_w else 0)
+
+        # Reserve a strip at the bottom for the progress bar on the playing cue.
+        content = inner.adjusted(0, 0, 0, -9) if state == "playing" else inner
+
+        # A second line is drawn only when it adds information: a custom display
+        # name (then show the real filename), a preset, or a missing warning —
+        # so an unnamed file is not printed twice.
+        display = str(index.data(Qt.DisplayRole) or "")
+        filename = str(index.data(ROLE_FILENAME) or "")
+        preset = index.data(ROLE_PRESET)
+        parts = []
+        if missing:
+            parts.append("⚠ ไฟล์หาย")
+        if display != filename:
+            parts.append(filename)
+        if preset:
+            parts.append(str(preset))
+        sub = "  ·  ".join(parts)
+
+        name_font = _font(theme.FS_QUEUE - 1, QFont.Medium)
+        name_fm = QFontMetrics(name_font)
+        sub_font = _font(theme.FS_SECONDARY, QFont.Normal)
+
+        if sub:
+            sub_fm = QFontMetrics(sub_font)
+            y0 = content.top() + (content.height()
+                                  - name_fm.height() - sub_fm.height()) / 2.0
+            painter.setFont(name_font)
+            painter.setPen(text_color)
             painter.drawText(
-                QRectF(inner.right() - time_w, inner.top(), time_w, 22),
-                Qt.AlignRight | Qt.AlignVCenter, _fmt_time(remaining))
+                QRectF(text_left, y0, text_w, name_fm.height()),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                name_fm.elidedText(display, Qt.ElideMiddle, int(text_w)))
+            painter.setFont(sub_font)
+            painter.setPen(muted)
+            painter.drawText(
+                QRectF(text_left, y0 + name_fm.height(), text_w, sub_fm.height()),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                sub_fm.elidedText(sub, Qt.ElideMiddle, int(text_w)))
+        else:
+            painter.setFont(name_font)
+            painter.setPen(text_color)
+            painter.drawText(
+                QRectF(text_left, content.top(), text_w, content.height()),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                name_fm.elidedText(display, Qt.ElideMiddle, int(text_w)))
+
+        # Trailing: remaining / standby badge / length.
+        painter.setFont(sub_font)
+        trail = QRectF(inner.right() - trail_w, content.top(),
+                       trail_w, content.height())
+        if state == "playing":
+            painter.setPen(QColor(theme.ACCENT))
+            painter.drawText(trail, Qt.AlignRight | Qt.AlignVCenter,
+                             _fmt_time(float(index.data(ROLE_REMAINING) or 0.0)))
         elif state == "standby":
             painter.setPen(QColor(theme.STANDBY_BORDER))
-            painter.drawText(
-                QRectF(inner.right() - time_w - 20, inner.top(), time_w + 20, 20),
-                Qt.AlignRight | Qt.AlignVCenter, "พร้อมยิง")
-        else:
-            dur = float(index.data(ROLE_DURATION) or 0.0)
-            if dur > 0:
-                painter.setPen(muted)
-                painter.drawText(
-                    QRectF(inner.right() - time_w, inner.top(), time_w, 22),
-                    Qt.AlignRight | Qt.AlignVCenter, _fmt_time(dur))
+            painter.drawText(trail, Qt.AlignRight | Qt.AlignVCenter, "พร้อมยิง")
+        elif trail_w:
+            painter.setPen(muted)
+            painter.drawText(trail, Qt.AlignRight | Qt.AlignVCenter,
+                             _fmt_time(float(index.data(ROLE_DURATION) or 0.0)))
 
         # Progress bar for the playing cue.
         if state == "playing":
             dur = float(index.data(ROLE_DURATION) or 0.0)
             remaining = float(index.data(ROLE_REMAINING) or 0.0)
             frac = 0.0 if dur <= 0 else max(0.0, min(1.0, 1.0 - remaining / dur))
-            bar = QRectF(inner.left(), card.bottom() - 12, inner.width(), 4)
+            bar = QRectF(inner.left(), card.bottom() - 11, inner.width(), 4)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(theme.BORDER))
             painter.drawRoundedRect(bar, 2, 2)

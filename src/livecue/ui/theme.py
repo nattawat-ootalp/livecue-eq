@@ -57,7 +57,7 @@ METER_SLOT = "#DCE1E9"       # recessed meter backing
 # --------------------------------------------------------------------------- #
 # Typography                                                                   #
 # --------------------------------------------------------------------------- #
-FONT_FAMILY = '"Segoe UI", "Noto Sans Thai", sans-serif'
+FONT_FAMILY = '"Segoe UI", "Leelawadee UI", "Noto Sans Thai", sans-serif'
 MONO_FAMILY = '"Consolas", "Cascadia Mono", "Segoe UI", monospace'
 FS_SECONDARY = 11
 FS_NORMAL = 13

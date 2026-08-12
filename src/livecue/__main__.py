@@ -42,7 +42,10 @@ def main() -> int:
     app.setApplicationName("LiveCue EQ")
     app.setApplicationDisplayName("LiveCue EQ")
     app.setOrganizationName("LiveCueEQ")
-    app.setFont(QFont("Segoe UI", theme.FS_NORMAL))
+    base_font = QFont()
+    base_font.setFamilies(["Segoe UI", "Leelawadee UI", "Noto Sans Thai"])
+    base_font.setPointSize(theme.FS_NORMAL)
+    app.setFont(base_font)
     app.setStyleSheet(theme.qss())
 
     window = MainWindow()
