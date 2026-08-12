@@ -13,9 +13,12 @@ def main() -> int:
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication
 
-    from . import __version__
-    from .ui import theme
-    from .ui.main_window import MainWindow
+    # Absolute imports: this module is the *entry script* under PyInstaller,
+    # where it runs as top-level ``__main__`` with no parent package, so relative
+    # imports would fail.  Absolute imports work both frozen and via ``-m``.
+    from livecue import __version__
+    from livecue.ui import theme
+    from livecue.ui.main_window import MainWindow
 
     if "--version" in sys.argv:
         print(f"LiveCue EQ {__version__}")
