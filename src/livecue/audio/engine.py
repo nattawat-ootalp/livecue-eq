@@ -49,6 +49,8 @@ GO_DEBOUNCE_S = 0.4          # ignore repeat GO commands within this window
 DEFAULT_FADE_MS = 300
 STOP_FADE_MS = 500
 SPECTRUM_RING = 8192        # mono history for the FFT display (power of two)
+OUTPUT_LATENCY = 0.08       # seconds of output buffering — the cushion that
+                            # absorbs Python/GIL jitter so the DAC never starves
 _SLOT_LETTERS = ("A", "B")
 
 
@@ -530,7 +532,7 @@ class AudioEngine:
                     device=dev,
                     channels=CHANNELS,
                     dtype="float32",
-                    latency="low",
+                    latency=OUTPUT_LATENCY,
                     extra_settings=extra,
                     callback=self._callback,
                     finished_callback=self._on_finished,
@@ -541,9 +543,12 @@ class AudioEngine:
                 continue
             self._stream = stream
             self._exclusive = excl
-            # Keep the GC from pausing the audio thread once setup is done.
+            # Keep the GC from pausing the audio thread once setup is done:
+            # freeze the current objects out of collection, then stop the cyclic
+            # collector entirely (refcounting still frees everything non-cyclic).
             gc.collect()
             gc.freeze()
+            gc.disable()
             return True
 
         self._stream = None

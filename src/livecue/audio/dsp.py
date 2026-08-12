@@ -21,7 +21,9 @@ from scipy import signal
 # --------------------------------------------------------------------------- #
 SAMPLE_RATE = 48_000          # every file is resampled to this
 CHANNELS = 2                  # mono is duplicated, >2 is truncated to first two
-BLOCK_SIZE = 512              # 10.7 ms at 48 kHz
+BLOCK_SIZE = 1024             # 21.3 ms at 48 kHz — larger buffer avoids the
+                              # under-runs (clicks/hiss) that a 512-frame,
+                              # low-latency Python callback is prone to
 DTYPE = "float32"             # output sample format
 
 # Identity biquad section (unity pass-through) in SOS form.
@@ -272,13 +274,32 @@ class Limiter:
     def process(self, block: np.ndarray) -> np.ndarray:
         """Limit a ``(n_samples, channels)`` block in place and return it."""
         n = block.shape[0]
-        gr = self._gr if n == self._gr.shape[0] else np.empty(n, dtype=np.float64)
-
-        # Peak across channels, one value per sample (stereo-linked detector).
-        peak = np.abs(block).max(axis=1)
-
         thr = self._thr
         rel = self._rel
+
+        # Cheap block-peak check (no abs allocation).  When nothing in the block
+        # exceeds the threshold — the overwhelming majority of blocks — we skip
+        # the per-sample attack loop entirely, keeping the audio callback light
+        # (a heavy callback is what starves the buffer and produces clicks).
+        block_peak = max(float(block.max()), float(-block.min()))
+        if block_peak <= thr:
+            if self._gain >= 1.0 - 1e-12:
+                self._gain = 1.0
+                self.last_reduction_db = 0.0
+                return block
+            # Pure exponential release toward unity (vectorised, no loop).
+            idx = np.arange(1, n + 1)
+            gr = 1.0 - (1.0 - self._gain) * (rel ** idx)
+            np.clip(gr, 0.0, 1.0, out=gr)
+            self._gain = float(gr[-1])
+            block *= gr[:, None]
+            self.last_reduction_db = (-20.0 * np.log10(gr[0])
+                                      if gr[0] < 1.0 else 0.0)
+            return block
+
+        # Attack region: sample-accurate instant-attack / exponential-release.
+        gr = self._gr if n == self._gr.shape[0] else np.empty(n, dtype=np.float64)
+        peak = np.abs(block).max(axis=1)
         g = self._gain
         min_g = 1.0
         for i in range(n):
