@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "livecue-eq"
+version = "0.1.0"
+description = "Live cue-based audio player with two-layer real-time EQ for events"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { text = "MIT" }
+authors = [{ name = "LiveCue EQ contributors" }]
+keywords = ["audio", "eq", "equalizer", "live", "cue", "player", "wasapi"]
+dependencies = [
+    "PySide6>=6.6,<7.0",
+    "sounddevice>=0.4.6,<0.6.0",
+    "numpy>=1.26,<3.0",
+    "scipy>=1.11,<2.0",
+    "av>=12,<15",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4,<9.0", "pyinstaller>=6.3,<7.0"]
+
+[project.gui-scripts]
+livecue = "livecue.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
