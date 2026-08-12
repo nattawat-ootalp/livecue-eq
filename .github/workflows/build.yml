@@ -1,0 +1,55 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install --prefer-binary -r requirements-dev.txt
+      - name: Run tests
+        run: pytest -q
+
+  build:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write        # required so the release upload can create/update the release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install --prefer-binary -r requirements-dev.txt
+      - name: Generate application icon
+        run: python assets/make_icon.py
+      - name: Build app (PyInstaller onedir)
+        run: pyinstaller build/livecue.spec --clean --noconfirm
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Add Inno Setup to PATH
+        shell: bash
+        run: echo "C:/Program Files (x86)/Inno Setup 6" >> "$GITHUB_PATH"
+      - name: Derive version from tag
+        id: version
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build installer
+        run: iscc /DMyAppVersion=${{ steps.version.outputs.VERSION }} installer/livecue.iss
+      - name: Attach installer to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/Output/LiveCueEQ-Setup-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
