@@ -510,31 +510,45 @@ class AudioEngine:
         import sounddevice as sd
         self.stop_stream()
         self._device_index = device_index
-        self._exclusive = exclusive
         self.device_error = None
         self._intentional_stop = False
-        extra = devices.make_extra_settings(exclusive, device_index)
-        try:
-            self._stream = sd.OutputStream(
-                samplerate=SAMPLE_RATE,
-                blocksize=BLOCK_SIZE,
-                device=device_index,
-                channels=CHANNELS,
-                dtype="float32",
-                latency="low",
-                extra_settings=extra,
-                callback=self._callback,
-                finished_callback=self._on_finished,
-            )
-            self._stream.start()
-        except Exception as exc:
-            self._stream = None
-            self.device_error = f"Could not open output device: {exc}"
-            return False
-        # After all setup allocations, keep the GC from pausing the audio thread.
-        gc.collect()
-        gc.freeze()
-        return True
+
+        # Try the requested mode; if an exclusive lock fails (e.g. the device
+        # will not do 48 kHz exclusively), fall back to shared mode, which uses
+        # WASAPI auto-convert.
+        attempts = [(device_index, exclusive)]
+        if exclusive:
+            attempts.append((device_index, False))
+
+        last_exc = None
+        for dev, excl in attempts:
+            extra = devices.make_extra_settings(excl, dev)
+            try:
+                stream = sd.OutputStream(
+                    samplerate=SAMPLE_RATE,
+                    blocksize=BLOCK_SIZE,
+                    device=dev,
+                    channels=CHANNELS,
+                    dtype="float32",
+                    latency="low",
+                    extra_settings=extra,
+                    callback=self._callback,
+                    finished_callback=self._on_finished,
+                )
+                stream.start()
+            except Exception as exc:
+                last_exc = exc
+                continue
+            self._stream = stream
+            self._exclusive = excl
+            # Keep the GC from pausing the audio thread once setup is done.
+            gc.collect()
+            gc.freeze()
+            return True
+
+        self._stream = None
+        self.device_error = f"Could not open output device: {last_exc}"
+        return False
 
     def _callback(self, outdata, frames, time_info, status):
         try:

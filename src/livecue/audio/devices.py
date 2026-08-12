@@ -114,11 +114,22 @@ def is_wasapi_device(index: int | None) -> bool:
 
 
 def make_extra_settings(exclusive: bool, index: int | None):
-    """WASAPI exclusive-mode settings, or ``None`` when not applicable."""
-    if not exclusive or not is_wasapi_device(index):
+    """WASAPI settings: an exclusive lock, or shared-mode auto-convert.
+
+    In shared mode we enable ``auto_convert`` so WASAPI resamples our fixed
+    48 kHz output to whatever the device's mix format is.  Many devices —
+    especially virtual ones like FxSound or VoiceMeeter — reject a hard 48 kHz
+    stream otherwise (``PaErrorCode -9997``, invalid sample rate).
+    """
+    if not is_wasapi_device(index):
         return None
     try:
-        return sd.WasapiSettings(exclusive=True)
+        if exclusive:
+            return sd.WasapiSettings(exclusive=True)
+        return sd.WasapiSettings(auto_convert=True)
+    except TypeError:
+        # Older sounddevice without auto_convert support.
+        return sd.WasapiSettings(exclusive=True) if exclusive else None
     except Exception:
         return None
 
