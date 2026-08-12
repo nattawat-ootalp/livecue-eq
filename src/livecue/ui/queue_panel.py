@@ -20,7 +20,14 @@ GO always restores auto-scroll.
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QLinearGradient,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QLabel,
@@ -71,17 +78,18 @@ class CueDelegate(QStyledItemDelegate):
 
         card = QRectF(option.rect).adjusted(6, 3, -6, -3)
 
-        bg = QColor(theme.PANEL_BG)
+        top, bot = "#FFFFFF", "#EDF1F6"          # moulded near-white card
         pen = QPen(QColor(theme.BORDER), 1)
         text_color = QColor(theme.TEXT)
         muted = QColor(theme.TEXT_MUTED)
         opacity = 1.0
 
         if missing:
-            bg = QColor("#F3ECE2")
+            top, bot = "#F7EEEE", "#EFE2E2"
             text_color = muted
+            pen = QPen(QColor("#E3CFCF"), 1)
         elif state == "playing":
-            bg = QColor(theme.SELECT_BG)
+            top, bot = "#EAF2FE", "#DBE8FC"
             pen = QPen(QColor(theme.ACCENT), 2)
         elif state == "standby":
             pen = QPen(QColor(theme.STANDBY_BORDER), 2, Qt.DashLine)
@@ -90,10 +98,14 @@ class CueDelegate(QStyledItemDelegate):
         if selected and state not in ("playing", "standby"):
             pen = QPen(QColor(theme.ACCENT), 1)
 
+        grad = QLinearGradient(card.topLeft(), card.bottomLeft())
+        grad.setColorAt(0.0, QColor(top))
+        grad.setColorAt(1.0, QColor(bot))
+
         painter.setOpacity(opacity)
         painter.setPen(pen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(card, 7, 7)
+        painter.setBrush(grad)
+        painter.drawRoundedRect(card, 8, 8)
 
         inner = card.adjusted(10, 7, -10, -7)
         row = index.row()

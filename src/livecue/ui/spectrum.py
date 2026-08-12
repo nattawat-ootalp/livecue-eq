@@ -281,8 +281,10 @@ class SpectrumGraph(QWidget):
         rect = QRectF(self.rect())
         plot = self._plot_rect()
 
-        # Background + rounded 1px frame.
-        painter.fillRect(rect, QColor(theme.PANEL_BG))
+        # Recessed analyser "screen": dark glass with a rounded engraved frame.
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.SCREEN_BG))
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0)
         frame = rect.adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(QColor(theme.BORDER), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)

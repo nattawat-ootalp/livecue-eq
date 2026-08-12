@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -73,51 +74,68 @@ class _LevelMeters(QWidget):
     def _frac(self, db: float) -> float:
         return max(0.0, min(1.0, (db - self.FLOOR_DB) / (0.0 - self.FLOOR_DB)))
 
+    @staticmethod
+    def _dim(_color: QColor) -> QColor:
+        return QColor(theme.METER_OFF)   # unlit LED — light grey
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w = self.width()
-        lim_w = 34
-        bar_w = w - lim_w - 8
+        lim_w = 30
+        x0 = 16
+        bar_w = w - lim_w - 10 - x0
         row_h = 15
-        gap = 6
+        gap = 7
         top = (self.height() - (row_h * 2 + gap)) / 2
 
-        for i, (label, level, peak) in enumerate(
-                (("L", self._l, self._peak_l), ("R", self._r, self._peak_r))):
-            y = top + i * (row_h + gap)
-            # groove
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(theme.BORDER))
-            p.drawRoundedRect(18, y, bar_w - 18, row_h, 3, 3)
-            # fill
-            frac = self._frac(level)
-            fill_w = (bar_w - 18) * frac
-            if level >= -1.0:
-                col = QColor(theme.STOP_RED)
-            elif level >= -6.0:
-                col = QColor(theme.WARNING)
-            else:
-                col = QColor(theme.GO_GREEN)
-            p.setBrush(col)
-            p.drawRoundedRect(18, y, fill_w, row_h, 3, 3)
-            # peak tick
-            pk_x = 18 + (bar_w - 18) * self._frac(peak)
-            p.setPen(QColor(theme.TEXT))
-            p.drawLine(int(pk_x), int(y), int(pk_x), int(y + row_h))
-            # channel label
-            p.setPen(QColor(theme.TEXT_MUTED))
-            p.drawText(0, int(y), 16, row_h, Qt.AlignVCenter | Qt.AlignLeft, label)
+        n_seg = 24
+        seg_gap = 2.0
+        seg_w = (bar_w - (n_seg - 1) * seg_gap) / n_seg
+        rng = 0.0 - self.FLOOR_DB
+        green = QColor(theme.METER_GREEN)
+        amber = QColor(theme.METER_AMBER)
+        red = QColor(theme.METER_RED)
 
-        # Limiter reduction light.
-        lit = self._reduction > 0.1
-        cx = w - lim_w + 6
-        cy = self.height() / 2 - 8
+        def seg_color(lo_db: float) -> QColor:
+            if lo_db >= -3.0:
+                return red
+            if lo_db >= -9.0:
+                return amber
+            return green
+
+        # Recessed backing slot for both rows.
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(theme.WARNING) if lit else QColor(theme.BORDER))
-        p.drawEllipse(int(cx), int(cy), 12, 12)
+        p.setBrush(QColor(theme.METER_SLOT))
+        p.drawRoundedRect(QRectF(x0 - 3, top - 3,
+                                 bar_w + 6, row_h * 2 + gap + 6), 4, 4)
+
+        for row, (label, level, peak) in enumerate(
+                (("L", self._l, self._peak_l), ("R", self._r, self._peak_r))):
+            y = top + row * (row_h + gap)
+            for i in range(n_seg):
+                lo_db = self.FLOOR_DB + (i / n_seg) * rng
+                seg_hi = lo_db + rng / n_seg
+                x = x0 + i * (seg_w + seg_gap)
+                base = seg_color(lo_db)
+                lit = level >= lo_db
+                is_peak = (peak >= lo_db and peak < seg_hi
+                           and peak > self.FLOOR_DB + 0.5)
+                col = base if (lit or is_peak) else self._dim(base)
+                p.setBrush(col)
+                p.drawRoundedRect(QRectF(x, y, seg_w, row_h), 1.5, 1.5)
+            p.setPen(QColor(theme.TEXT_MUTED))
+            p.drawText(0, int(y), 13, row_h, Qt.AlignVCenter | Qt.AlignLeft, label)
+
+        # Limiter reduction LED.
+        lit = self._reduction > 0.1
+        cx = w - lim_w + 5
+        cy = self.height() / 2 - 9
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.STOP_RED) if lit else self._dim(QColor(theme.STOP_RED)))
+        p.drawEllipse(int(cx), int(cy), 11, 11)
         p.setPen(QColor(theme.TEXT_MUTED))
-        p.drawText(w - lim_w, int(cy + 14), lim_w, 12,
+        p.drawText(w - lim_w - 2, int(cy + 13), lim_w + 6, 12,
                    Qt.AlignHCenter | Qt.AlignTop, "LIM")
 
 
@@ -172,8 +190,9 @@ class TransportBar(QFrame):
         self._np_time = QLabel("—")
         self._np_time.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._np_time.setStyleSheet(
-            f"font-size:{theme.FS_COUNTDOWN}px; font-weight:{theme.W_MEDIUM};"
-            " background:transparent;")
+            f"font-family:{theme.MONO_FAMILY}; font-size:{theme.FS_COUNTDOWN}px;"
+            f" font-weight:{theme.W_MEDIUM}; background:transparent;"
+            f" color:{theme.COUNTDOWN_NORMAL_FG};")
         lay.addWidget(self._np_time)
         return card
 
@@ -220,6 +239,11 @@ class TransportBar(QFrame):
         self._go_btn.setMinimumSize(150, 62)
         self._go_btn.setFocusPolicy(Qt.NoFocus)
         self._go_btn.clicked.connect(self.goPressed)
+        go_glow = QGraphicsDropShadowEffect(self._go_btn)
+        go_glow.setColor(QColor(theme.GO_GREEN))
+        go_glow.setBlurRadius(16)
+        go_glow.setOffset(0, 0)
+        self._go_btn.setGraphicsEffect(go_glow)
         lay.addWidget(self._go_btn)
 
         lay.addSpacing(30)     # keep Stop well away from GO (>= 26px)
@@ -266,8 +290,8 @@ class TransportBar(QFrame):
             f"font-size:{theme.FS_QUEUE}px; font-weight:{theme.W_MEDIUM};"
             f" color:{fg}; background:transparent;")
         self._np_time.setStyleSheet(
-            f"font-size:{theme.FS_COUNTDOWN}px; font-weight:{theme.W_MEDIUM};"
-            f" color:{fg}; background:transparent;")
+            f"font-family:{theme.MONO_FAMILY}; font-size:{theme.FS_COUNTDOWN}px;"
+            f" font-weight:{theme.W_MEDIUM}; color:{fg}; background:transparent;")
         self._np_sub.setStyleSheet(
             f"font-size:{theme.FS_SECONDARY}px; color:{muted};"
             " background:transparent;")
