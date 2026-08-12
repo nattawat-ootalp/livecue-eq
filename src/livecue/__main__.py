@@ -24,6 +24,20 @@ def main() -> int:
         print(f"LiveCue EQ {__version__}")
         return 0
 
+    # Headless diagnostic: try to open an output device and exit 0/2.  Useful for
+    # verifying the packaged app can open a specific device without the GUI.
+    if "--check-device" in sys.argv:
+        from livecue.audio import devices
+        from livecue.audio.engine import AudioEngine
+        i = sys.argv.index("--check-device")
+        name = sys.argv[i + 1] if i + 1 < len(sys.argv) else None
+        idx = (devices.find_device_index(name) if name
+               else devices.default_output_index())
+        engine = AudioEngine()
+        ok = engine.start_stream(idx, False)
+        engine.shutdown()
+        return 0 if ok else 2
+
     app = QApplication(sys.argv)
     app.setApplicationName("LiveCue EQ")
     app.setApplicationDisplayName("LiveCue EQ")
