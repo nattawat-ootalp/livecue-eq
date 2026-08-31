@@ -33,6 +33,9 @@ presses a cue at a time following the MC. It is built around three ideas:
   countdown that turns the whole card amber at 10 s and red at 5 s, GO and Stop
   kept far apart, and a spacebar that flashes GO the instant it's pressed and
   ignores rapid double-taps so you never skip two cues.
+- **A second screen for the audience.** Video cues sit in the same list as audio
+  cues and play their picture on a second monitor, in step with the sound —
+  which still goes through both EQ layers on the way out.
 
 The signal chain:
 
@@ -46,8 +49,43 @@ Two slots let a 300 ms crossfade play two files at once, each through its own
 Track EQ, before they hit the shared Room EQ, master gain and a brick-wall
 limiter that can't be switched off.
 
-**Formats:** `.wav .mp3 .flac .m4a .aac .ogg .opus .aiff` (decoded with PyAV, which
-bundles FFmpeg — no separate FFmpeg install needed).
+**Formats:** audio `.wav .mp3 .flac .m4a .aac .ogg .opus .aiff` and video
+`.mp4 .mov .mkv .webm .m4v .avi .wmv` (decoded with PyAV, which bundles FFmpeg —
+no separate FFmpeg install needed).
+
+## The second screen
+
+A video file is an ordinary cue: it sits in the same list, waits for GO like
+everything else, and carries its own Track EQ. What it adds is a picture on a
+second monitor.
+
+Open the second screen with the **🖵 จอที่สอง** button in the header, and pick the
+monitors with the **จอหลัก** / **จอภาพ** dropdowns beside the output device —
+the control window stays put on the main screen, and the picture goes to the
+other one. In fullscreen the audience screen has no title bar, no controls, no
+overlay and no mouse pointer; there is only the picture, letterboxed on black.
+`F11` or a double-click toggles fullscreen. `Esc` does **not** — it is the stop
+key, and it works from either window.
+
+What the audience sees:
+
+| Playing | Second screen |
+| --- | --- |
+| A video cue | Its picture, in step with the sound |
+| An audio cue | Black |
+| Nothing / stopped / file finished | Black |
+
+**The sound of a video is not treated as a special case.** Its audio track is
+decoded into the same A/B slots as any other cue, through the same Track EQ, the
+same Room EQ, the same master gain and the same limiter, and out of the same
+chosen output device. Only the picture is decoded separately, and the picture
+follows the audio: each frame is shown at the point the *sound* has reached, so
+there is no second clock to drift against. A video with no audio track is fine
+too — it plays as silence for its full length, countdown and all.
+
+If both dropdowns point at the same monitor (or the machine only has one), the
+window opens framed instead of fullscreen, so a black rectangle can never bury
+the controls in the middle of a show.
 
 ## Download
 
@@ -67,10 +105,13 @@ uninstall.
 | `B` (hold) | Bypass all EQ while held (raw-sound compare) |
 | `Ctrl+L` | Toggle Rehearse / Show mode |
 | `Ctrl+S` | Save now |
+| `F11` | Fullscreen on/off for the second screen (or double-click it) |
 
-In **Show mode**, cue order, Room EQ, renaming and output-device changes are
-locked; only Track EQ, GO and Stop stay live. A yellow banner makes the mode
-obvious.
+In **Show mode**, cue order, Room EQ, renaming and output-device/screen changes
+are locked; only Track EQ, GO and Stop stay live. A yellow banner makes the mode
+obvious. The second-screen button stays live even in Show mode — losing the
+audience screen mid-show has to be recoverable without unlocking everything
+else.
 
 ## The `.eqshow.json` file
 
@@ -103,6 +144,9 @@ written atomically (temp file + rename) and autosaves 2 s after any change.
   with a ⚠) and are never dropped.
 - **Real files on disk are never renamed** — a custom name lives only in
   `displayNames`.
+- Video cues are stored exactly like audio cues; the monitor choices are *not*
+  in here, because they belong to the room's hardware rather than to the show.
+  They live in `%APPDATA%\LiveCueEQ` with the output-device choice.
 
 ## This app does not suppress microphone feedback
 
@@ -145,8 +189,11 @@ temp folder on every launch, which is too slow to start for live use.
 | `audio/decoder.py` | PyAV → 48 kHz stereo float32 blocks, 2 s preload, bounded queue |
 | `audio/engine.py` | A/B ping-pong slots, real-time callback, fades, GO debounce, spectrum taps |
 | `audio/devices.py` | WASAPI device enumeration + exclusive mode |
+| `video/stream.py` | PyAV picture decoding on its own thread, frames pre-scaled to screen size |
 | `model/session.py` | `.eqshow.json` load/save (atomic) |
 | `model/appconfig.py` | `%APPDATA%\LiveCueEQ` recent folders + device |
+| `ui/screens.py` | Monitor enumeration; screens are remembered by name, never by index |
+| `ui/display_window.py` | The audience screen: black, chrome-free, frames driven off the audio position |
 | `ui/*` | PySide6: folder picker, cue queue, EQ panel, spectrum graph, transport bar, main window |
 
 ## License

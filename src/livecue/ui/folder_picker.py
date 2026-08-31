@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from livecue.model import appconfig
-from livecue.model.session import AUDIO_EXTENSIONS
+from livecue.model.session import MEDIA_EXTENSIONS
 from livecue.ui import theme
 
 __all__ = ["FolderPicker"]
@@ -56,25 +56,25 @@ DROP_MIN_HEIGHT = 160       # dashed drop target minimum height
 # --------------------------------------------------------------------------- #
 # Thai UI strings (grouped so they are easy to review / translate)             #
 # --------------------------------------------------------------------------- #
-_SUBTITLE = "เปิดโฟลเดอร์เสียงเพื่อเริ่มจัดคิว"
-_DROP_HINT = "ลากโฟลเดอร์หรือไฟล์เสียงมาวางที่นี่"
+_SUBTITLE = "เปิดโฟลเดอร์เสียง/วิดีโอเพื่อเริ่มจัดคิว"
+_DROP_HINT = "ลากโฟลเดอร์หรือไฟล์เสียง/วิดีโอมาวางที่นี่"
 _CHOOSE = "เลือกโฟลเดอร์"
 _RECENT = "ล่าสุด"
-_DIALOG_TITLE = "เลือกโฟลเดอร์เสียง"
+_DIALOG_TITLE = "เลือกโฟลเดอร์เสียง/วิดีโอ"
 
 
 def _folder_from_urls(urls) -> str | None:
     """Resolve a dropped URL list to a single folder path, or ``None``.
 
     A dropped directory is used directly; otherwise the parent directory of the
-    first recognised audio file is used.  Non-local URLs are ignored.
+    first recognised audio or video file is used.  Non-local URLs are ignored.
     """
     paths = [p for p in (u.toLocalFile() for u in urls) if p]
     for path in paths:
         if os.path.isdir(path):
             return path
     for path in paths:
-        if path.lower().endswith(AUDIO_EXTENSIONS) and os.path.isfile(path):
+        if path.lower().endswith(MEDIA_EXTENSIONS) and os.path.isfile(path):
             return os.path.dirname(path)
     return None
 

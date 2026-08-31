@@ -184,6 +184,10 @@ class AudioEngine:
         self.playing_filename: str | None = None
         self.fade_active = False
         self.device_error: str | None = None
+        # Seconds of audio already handed to the device but not yet heard.  The
+        # second screen subtracts this so the picture does not run ahead of the
+        # sound; replaced with the stream's real figure once one is open.
+        self.output_latency = OUTPUT_LATENCY
 
         self._stream = None
         self._intentional_stop = False
@@ -493,6 +497,24 @@ class AudioEngine:
         remaining = max(0.0, slot.duration - slot.position / SAMPLE_RATE)
         return (slot.filename, remaining, slot.duration, _SLOT_LETTERS[self._playing])
 
+    def playback_position(self):
+        """Return ``(filename, seconds)`` of the primary slot, or ``None``.
+
+        ``seconds`` is where the *listener* is, not where the decoder is:
+        ``slot.position`` counts samples already pulled into the output buffer,
+        which runs ahead of the speakers by the stream's latency, so that much is
+        subtracted.  The second screen drives its frame clock off this, which is
+        why the compensation matters -- without it the picture leads the sound by
+        the best part of a tenth of a second.
+        """
+        if self._playing is None:
+            return None
+        slot = self._slots[self._playing]
+        if not slot.active or slot.filename is None:
+            return None
+        seconds = slot.position / SAMPLE_RATE - self.output_latency
+        return (slot.filename, max(0.0, seconds))
+
     def standby_info(self):
         """Return ``(filename, index, ready)`` for the standby cue."""
         name = self._standby_filename()
@@ -543,6 +565,10 @@ class AudioEngine:
                 continue
             self._stream = stream
             self._exclusive = excl
+            try:
+                self.output_latency = float(stream.latency)
+            except Exception:
+                self.output_latency = OUTPUT_LATENCY
             # Keep the GC from pausing the audio thread once setup is done:
             # freeze the current objects out of collection, then stop the cyclic
             # collector entirely (refcounting still frees everything non-cyclic).
@@ -569,6 +595,7 @@ class AudioEngine:
 
     def stop_stream(self):
         self._intentional_stop = True
+        self.output_latency = OUTPUT_LATENCY
         if self._stream is not None:
             try:
                 self._stream.stop()

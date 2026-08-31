@@ -48,6 +48,7 @@ ROLE_REMAINING = Qt.UserRole + 3
 ROLE_DURATION = Qt.UserRole + 4
 ROLE_PRESET = Qt.UserRole + 5
 ROLE_MISSING = Qt.UserRole + 6
+ROLE_IS_VIDEO = Qt.UserRole + 7
 
 ROW_H = 56
 ROW_H_PLAYING = 76
@@ -154,6 +155,10 @@ class CueDelegate(QStyledItemDelegate):
         if preset:
             parts.append(str(preset))
         sub = "  ·  ".join(parts)
+
+        # Mark the cues that will put something on the audience screen.
+        if index.data(ROLE_IS_VIDEO):
+            display = f"🎬 {display}"
 
         name_font = _font(theme.FS_QUEUE - 1, QFont.Medium)
         name_fm = QFontMetrics(name_font)
@@ -291,6 +296,7 @@ class QueuePanel(QWidget):
             item.setData(ROLE_STATE, "normal")
             item.setData(ROLE_PRESET, self._session.track_preset_name(name))
             item.setData(ROLE_MISSING, name in missing)
+            item.setData(ROLE_IS_VIDEO, self._session.is_video(name))
             item.setData(ROLE_DURATION, 0.0)
             flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
             if self._rehearse and name not in missing:

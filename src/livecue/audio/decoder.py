@@ -10,6 +10,11 @@ The two-second *preload* lets a cue fire instantly: the first ~2 s of the
 standby file are decoded into RAM while the container stays positioned to
 continue, so pressing GO starts sound immediately while the decoder thread races
 on behind it.
+
+Video files are handled here too, but only their **audio** track: the picture is
+decoded separately by :mod:`livecue.video.stream` for the second screen.  A video
+with no audio track at all is not an error -- it decodes as silence for its full
+length, so the countdown, the cue length and the second screen all still work.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ class Decoder:
     def __init__(self, path: str):
         self.path = str(path)
         self.duration = 0.0          # seconds; 0 if unknown
+        self.silent = False          # video with no audio track -> emit silence
         self._container = None
         self._stream = None
         self._resampler = None
@@ -65,7 +71,17 @@ class Decoder:
         try:
             self._container = av.open(self.path)
             if not self._container.streams.audio:
-                raise DecodeError(f"no audio stream in {self.path!r}")
+                # A silent video clip is legitimate cue material: play it as
+                # silence so the cue still has a length and a countdown.  Only a
+                # file with neither audio nor video is an error.
+                if not self._container.streams.video:
+                    raise DecodeError(f"no audio stream in {self.path!r}")
+                self.silent = True
+                self._stream = self._container.streams.video[0]
+                self.duration = self._probe_duration()
+                self._valid = 0
+                self._gen = self._iter_silence()
+                return self
             self._stream = self._container.streams.audio[0]
             self._stream.thread_type = "AUTO"
             # Force 48 kHz stereo planar float; mono is duplicated and any
@@ -115,6 +131,20 @@ class Decoder:
         # Flush any samples the resampler is still holding.
         for rf in self._resampler.resample(None):
             yield self._to_stereo(rf)
+
+    def _iter_silence(self):
+        """Yield ``BLOCK_SIZE`` blocks of silence covering a video's length.
+
+        Used for video clips that carry no audio track.  Nothing is demuxed --
+        the picture is decoded independently for the second screen.
+        """
+        total = int(round(self.duration * SAMPLE_RATE))
+        block = np.zeros((BLOCK_SIZE, CHANNELS), dtype=np.float32)
+        while self._valid < total:
+            if self._stop.is_set():
+                return
+            self._valid += min(BLOCK_SIZE, total - self._valid)
+            yield block.copy()
 
     def _iter_blocks(self):
         """Yield exactly ``BLOCK_SIZE`` blocks; the last one is zero-padded."""
@@ -233,12 +263,17 @@ class Decoder:
 
 
 def probe_duration(path: str) -> float:
-    """Return a file's duration in seconds without starting playback."""
+    """Return a file's duration in seconds without starting playback.
+
+    Falls back to the video stream for silent video clips, so a cue with no
+    audio track still shows its real length in the queue.
+    """
     try:
         with av.open(str(path)) as container:
-            if not container.streams.audio:
+            streams = container.streams.audio or container.streams.video
+            if not streams:
                 return 0.0
-            s = container.streams.audio[0]
+            s = streams[0]
             if s.duration is not None and s.time_base is not None:
                 return float(s.duration * s.time_base)
             if container.duration is not None:

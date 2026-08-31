@@ -34,6 +34,11 @@ WARNING = "#E08A1E"          # amber warning
 # Recessed analyser "screen" — a soft light inset, not black, to stay bright.
 SCREEN_BG = "#EEF2F8"
 
+# The second screen is the one surface in the app that is *not* part of the light
+# faceplate: the audience sees it, so it is pure black behind the picture and
+# carries no chrome of any kind.
+DISPLAY_BG = "#000000"
+
 # Countdown card — recolours whole; white normal, backlit amber/red.
 COUNTDOWN_NORMAL_BG = "#FBFCFE"
 COUNTDOWN_NORMAL_FG = "#222834"
@@ -100,6 +105,9 @@ def qss() -> str:
     }}
     QWidget {{ background: {WINDOW_BG}; }}
     QMainWindow, QDialog {{ background: {WINDOW_BG}; }}
+
+    /* The second screen: black, and nothing but the picture. */
+    QWidget#DisplayWindow, QWidget#DisplaySurface {{ background: {DISPLAY_BG}; }}
 
     /* Faceplate panels / cards — moulded near-white with a white top bevel. */
     QFrame#Panel, QFrame#Card {{

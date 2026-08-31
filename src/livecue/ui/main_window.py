@@ -5,12 +5,19 @@ Threading model: the audio callback never touches Qt.  Instead a 30 fps
 device error) and pushes them into the widgets.  Discrete user actions flow the
 other way through Qt signals into engine method calls.
 
+The control window is always the control window: the cue list, both EQ layers
+and the transport, and never a picture.  Video belongs to
+:class:`~livecue.ui.display_window.DisplayWindow`, a separate top-level window on
+a second monitor, opened from the header and never on its own.
+
 Two operating modes:
 
 * **Rehearse** — everything editable (reorder cues, both EQ layers, rename,
   change output device).
-* **Show** — cue order, Room EQ, renaming and device selection are locked; only
-  Track EQ stays live and GO/Stop work.  A yellow banner makes the mode obvious.
+* **Show** — cue order, Room EQ, renaming and device/screen selection are
+  locked; only Track EQ stays live and GO/Stop work.  A yellow banner makes the
+  mode obvious.  The second-screen button stays live even in Show mode: losing
+  the audience screen mid-show has to be recoverable.
 """
 
 from __future__ import annotations
@@ -19,7 +26,7 @@ import os
 import threading
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
@@ -40,7 +47,8 @@ from ..audio.decoder import probe_duration
 from ..audio.engine import AudioEngine
 from ..model import appconfig
 from ..model.session import Session
-from . import theme
+from . import screens, theme
+from .display_window import DisplayWindow
 from .eq_panel import EqPanel
 from .folder_picker import FolderPicker
 from .queue_panel import QueuePanel
@@ -64,6 +72,8 @@ class MainWindow(QWidget):
         self.rehearse = True
         self._shown_track_file: str | None = None
         self._devices: list = []
+        self._screens: list = []
+        self.display: DisplayWindow | None = None
 
         self._stack = QStackedWidget()
         root = QVBoxLayout(self)
@@ -94,6 +104,13 @@ class MainWindow(QWidget):
         self._ui_timer.timeout.connect(self._on_tick)
 
         self._install_shortcuts()
+
+        # Monitors come and go mid-show (a projector is unplugged, a splitter
+        # drops out); keep both dropdowns honest when that happens.
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(lambda _screen: self._populate_screens())
+            app.screenRemoved.connect(lambda _screen: self._on_screen_removed())
 
     # ==================================================================== #
     # show-page construction                                               #
@@ -157,7 +174,7 @@ class MainWindow(QWidget):
 
         row.addWidget(QLabel("เอาต์พุต:"))
         self._device_combo = QComboBox()
-        self._device_combo.setMinimumWidth(240)
+        self._device_combo.setMinimumWidth(200)
         self._device_combo.activated.connect(self._on_device_changed)
         row.addWidget(self._device_combo)
 
@@ -169,6 +186,35 @@ class MainWindow(QWidget):
         self._exclusive_chk = QCheckBox("โหมด exclusive")
         self._exclusive_chk.toggled.connect(self._on_exclusive_toggled)
         row.addWidget(self._exclusive_chk)
+
+        # Screens, right beside the output device: both answer "where does the
+        # show come out?", one for the ears and one for the eyes.
+        row.addWidget(QLabel("จอหลัก:"))
+        self._main_screen_combo = QComboBox()
+        self._main_screen_combo.setMinimumWidth(150)
+        self._main_screen_combo.setToolTip("จอที่หน้าคุมนี้อยู่")
+        self._main_screen_combo.activated.connect(self._on_main_screen_changed)
+        row.addWidget(self._main_screen_combo)
+
+        row.addWidget(QLabel("จอภาพ:"))
+        self._display_screen_combo = QComboBox()
+        self._display_screen_combo.setMinimumWidth(150)
+        self._display_screen_combo.setToolTip("จอที่ผู้ชมเห็น (ภาพ/วิดีโอ)")
+        self._display_screen_combo.activated.connect(
+            self._on_display_screen_changed)
+        row.addWidget(self._display_screen_combo)
+
+        self._screen_refresh_btn = QPushButton("⟳")
+        self._screen_refresh_btn.setToolTip("สแกนจอใหม่")
+        self._screen_refresh_btn.clicked.connect(self._refresh_screens)
+        row.addWidget(self._screen_refresh_btn)
+
+        self._display_btn = QPushButton("🖵 จอที่สอง")
+        self._display_btn.setCheckable(True)
+        self._display_btn.setToolTip(
+            "เปิด/ปิดหน้าต่างจอภาพ  (F11 หรือดับเบิลคลิก = เต็มจอ)")
+        self._display_btn.clicked.connect(self._toggle_display)
+        row.addWidget(self._display_btn)
 
         self._mode_btn = QPushButton("🔓 โหมดซ้อม")
         self._mode_btn.setCheckable(True)
@@ -212,7 +258,11 @@ class MainWindow(QWidget):
             f"{n} ไฟล์" + (f"  ·  {missing} หาย" if missing else ""))
 
         self._populate_devices()
+        self._populate_screens()
+        self._restore_main_screen()
         self._start_stream_from_session()
+        if self.display is not None:
+            self.display.set_folder(path)
 
         self._shown_track_file = None
         self._stack.setCurrentIndex(1)
@@ -301,6 +351,148 @@ class MainWindow(QWidget):
     def _refresh_devices(self) -> None:
         devices.refresh()
         self._populate_devices()
+
+    # ==================================================================== #
+    # screens / the second screen                                          #
+    # ==================================================================== #
+    def _populate_screens(self) -> None:
+        """Refill both screen dropdowns, keeping the current picks by name."""
+        self._screens = screens.list_screens()
+        settings = appconfig.load_settings()
+        wanted_main = (self._selected_screen(self._main_screen_combo)
+                       or settings.get("mainScreen")
+                       or screens.default_main_screen())
+        wanted_display = (self._selected_screen(self._display_screen_combo)
+                          or settings.get("displayScreen")
+                          or screens.default_display_screen())
+
+        for combo, wanted, fallback in (
+                (self._main_screen_combo, wanted_main,
+                 screens.default_main_screen()),
+                (self._display_screen_combo, wanted_display,
+                 screens.default_display_screen())):
+            combo.blockSignals(True)
+            combo.clear()
+            for info in self._screens:
+                combo.addItem(info.label, info.name)
+            # A monitor that has been unplugged must not leave the dropdown
+            # pointing at whatever slid into its old position.
+            name = wanted if screens.find_screen(wanted) else fallback
+            index = combo.findData(name)
+            combo.setCurrentIndex(index if index >= 0 else 0)
+            combo.blockSignals(False)
+
+    def _selected_screen(self, combo: QComboBox) -> str | None:
+        data = combo.currentData()
+        return str(data) if data else None
+
+    def _display_is_open(self) -> bool:
+        # self.display outlives the window it manages, so "exists" is not the
+        # same as "on screen" -- re-placing a closed window would pop the
+        # audience screen back up on its own.
+        return self.display is not None and self.display.isVisible()
+
+    def _on_screen_removed(self) -> None:
+        """A monitor vanished: re-pick, and rescue the display window if needed."""
+        self._populate_screens()
+        if self._display_is_open():
+            self._place_display()
+
+    def _refresh_screens(self) -> None:
+        self._populate_screens()
+        if self._display_is_open():
+            self._place_display()
+
+    def _on_main_screen_changed(self, _index: int) -> None:
+        name = self._selected_screen(self._main_screen_combo)
+        appconfig.update_settings(mainScreen=name)
+        self._move_to_screen(screens.screen_for_name(name))
+
+    def _restore_main_screen(self) -> None:
+        """Put the control window back on the monitor it was left on.
+
+        Only when it is not already there -- a fixed install wants its saved
+        placement, but nobody wants the window jumping about every time a folder
+        is opened.
+        """
+        screen = screens.screen_for_name(
+            self._selected_screen(self._main_screen_combo))
+        if screen is not None and screen is not self.screen():
+            self._move_to_screen(screen)
+
+    def _move_to_screen(self, screen) -> None:
+        """Centre the control window on ``screen``, shrinking only if it must."""
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        if (self.width() > available.width()
+                or self.height() > available.height()):
+            self.setGeometry(available)
+        else:
+            frame = self.frameGeometry()
+            frame.moveCenter(available.center())
+            self.move(frame.topLeft())
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.setScreen(screen)
+
+    def _on_display_screen_changed(self, _index: int) -> None:
+        appconfig.update_settings(
+            displayScreen=self._selected_screen(self._display_screen_combo))
+        if self._display_is_open():
+            self._place_display()
+
+    def _toggle_display(self, checked: bool) -> None:
+        if checked:
+            self._open_display()
+        else:
+            self._close_display()
+
+    def _open_display(self) -> None:
+        if self.display is None:
+            self.display = DisplayWindow(self.engine)
+            self.display.key_target = self
+            self.display.closed.connect(self._on_display_closed)
+        self.display.set_folder(self.folder)
+        self._place_display()
+        self._display_btn.setChecked(True)
+
+    def _place_display(self) -> None:
+        """Put the display window on its monitor, fullscreen where that is safe.
+
+        On a single-monitor machine -- or if the operator has pointed both
+        dropdowns at the same screen -- fullscreen would bury the controls under
+        a black rectangle mid-show, so the window opens framed instead.  With a
+        real second monitor it goes fullscreen, which is the point of it.
+        """
+        if self.display is None:
+            return
+        screen = screens.screen_for_name(
+            self._selected_screen(self._display_screen_combo))
+        main_screen = screens.screen_for_name(
+            self._selected_screen(self._main_screen_combo))
+        if screen is None:
+            # The chosen monitor is gone.  Show the picture framed on whatever
+            # screen we are on and say so -- going fullscreen here would black
+            # out the operator's own screen, which is the one thing this must
+            # never do.
+            self.display.show_on(self.screen(), fullscreen=False)
+            self._show_banner(
+                "จอภาพที่เลือกหายไป — แสดงแบบหน้าต่างบนจอปัจจุบันแทน", error=True)
+            return
+        # Compare the resolved monitors, not the saved names: fullscreen is only
+        # safe when the audience really is on a different screen.
+        self.display.show_on(screen, fullscreen=screen is not main_screen)
+
+    def _close_display(self) -> None:
+        if self.display is not None:
+            self.display.shutdown()
+            self.display.close()
+        self._display_btn.setChecked(False)
+
+    def _on_display_closed(self) -> None:
+        # The window can also be closed from its own title bar when framed.
+        self._display_btn.setChecked(False)
 
     # ==================================================================== #
     # transport / cues                                                     #
@@ -405,6 +597,11 @@ class MainWindow(QWidget):
         self._device_combo.setEnabled(self.rehearse)
         self._refresh_btn.setEnabled(self.rehearse)
         self._exclusive_chk.setEnabled(self.rehearse)
+        self._main_screen_combo.setEnabled(self.rehearse)
+        self._display_screen_combo.setEnabled(self.rehearse)
+        self._screen_refresh_btn.setEnabled(self.rehearse)
+        # _display_btn stays live: if the audience screen is lost mid-show the
+        # operator has to be able to bring it back without unlocking the show.
         if self.rehearse:
             self._mode_btn.setText("🔓 โหมดซ้อม")
             self._hide_banner()
@@ -548,5 +745,9 @@ class MainWindow(QWidget):
     def closeEvent(self, event) -> None:
         self._ui_timer.stop()
         self._save_now()
+        if self.display is not None:
+            self.display.shutdown()
+            self.display.close()
+            self.display = None
         self.engine.shutdown()
         super().closeEvent(event)

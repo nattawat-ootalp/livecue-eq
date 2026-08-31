@@ -1,9 +1,9 @@
 """Per-folder show persistence for LiveCue EQ (``.eqshow.json``).
 
 A :class:`Session` captures everything the operator has configured for one
-*audio folder*: the cue order, custom display names, the two EQ layers (31-band
+*show folder*: the cue order, custom display names, the two EQ layers (31-band
 Room EQ and per-track 8-band parametric EQ), saved presets, and playback
-settings.  It is stored **inside the audio folder** as ``.eqshow.json`` so that
+settings.  It is stored **inside the show folder** as ``.eqshow.json`` so that
 copying the folder to another machine carries the whole show with it.
 
 This is a pure-Python model: **no Qt, no numpy, no audio**.  The only project
@@ -12,6 +12,8 @@ dependency is the band-layout defaults from :mod:`livecue.audio.dsp`.
 Key invariants
 --------------
 * ``order`` holds **bare filenames**, never full paths.
+* A cue may be an audio file or a video file; both are ordinary entries in
+  ``order`` and both carry their own Track EQ.
 * Files newly appearing on disk are appended to ``order`` (sorted); files that
   vanish are **kept** in ``order`` (rendered greyed-out later), never dropped.
 * Saving is **atomic** (temp file + :func:`os.replace`) and never leaves a
@@ -40,6 +42,22 @@ SCHEMA_VERSION = 1
 AUDIO_EXTENSIONS = (
     ".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aiff",
 )
+
+# Video file types.  A video cue behaves exactly like an audio cue -- its audio
+# track is decoded through the same engine and the same two EQ layers -- but it
+# also lights up the second screen (see ``livecue.ui.display_window``).  A video
+# with no audio track plays as silence for its full length.
+VIDEO_EXTENSIONS = (
+    ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".wmv",
+)
+
+# Everything that may appear in the cue list.
+MEDIA_EXTENSIONS = AUDIO_EXTENSIONS + VIDEO_EXTENSIONS
+
+
+def is_video(filename: str) -> bool:
+    """Return ``True`` if ``filename`` is one of :data:`VIDEO_EXTENSIONS`."""
+    return str(filename).lower().endswith(VIDEO_EXTENSIONS)
 
 
 def default_room_gains() -> list[float]:
@@ -257,20 +275,24 @@ class Session:
 
     # -- disk reconciliation ----------------------------------------------- #
     def scan_folder(self) -> list[str]:
-        """Return the sorted audio filenames currently present in the folder."""
+        """Return the sorted media filenames currently present in the folder."""
         try:
             entries = os.listdir(self.folder)
         except OSError:
             return []
         names = [
             name for name in entries
-            if name.lower().endswith(AUDIO_EXTENSIONS)
+            if name.lower().endswith(MEDIA_EXTENSIONS)
             and (self.folder / name).is_file()
         ]
         return sorted(names)
 
+    def is_video(self, filename: str) -> bool:
+        """Return ``True`` if the cue is a video file (lights the second screen)."""
+        return is_video(filename)
+
     def reconcile(self) -> None:
-        """Append on-disk audio files not yet in ``order`` (sorted); keep the rest.
+        """Append on-disk media files not yet in ``order`` (sorted); keep the rest.
 
         Existing order is preserved, missing entries are retained, and any brand
         new files are added to the end in sorted order.
